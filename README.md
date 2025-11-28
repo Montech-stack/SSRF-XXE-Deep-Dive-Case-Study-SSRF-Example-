@@ -1,43 +1,39 @@
-# ⚙️ OWASP Top 10 Vulnerability Assessment: Juice Shop Target
+# 🔗 Technical Deep-Dive Case Study: SSRF Exploitation of EC2 Metadata Service
 
 ### 📝 Executive Summary
 
-This security assessment targeted the OWASP Juice Shop application and identified **12 High and Medium severity findings**, primarily related to **Injection Flaws** (SQLi, XSS) and **Broken Authentication**. These observed vulnerabilities present a significant risk of **data theft** and **unauthorized access**. Immediate remediation is critical to mitigate exposure to common, high-impact attacks (as defined by the current OWASP Top 10).
+A severe **Server-Side Request Forgery (SSRF)** vulnerability was discovered in the application's image processing service. This flaw, classified as **Critical Risk**, allows an attacker to force the backend server to connect to arbitrary internal URLs. The flaw was successfully exploited to contact the **AWS EC2 Metadata Service** and retrieve the application server's temporary IAM credentials, enabling **privilege escalation** within the cloud environment.
 
 ---
 
 ### 🎯 Scope and Methodology
 
-* **Target Application:** OWASP Juice Shop v1.x (Simulated Environment).
-* **Scope:** All public-facing login, registration, and product viewing pages (`/login`, `/register`, `/rest/products`).
-* **Testing Approach:** Black Box testing utilizing **Burp Suite Professional** for traffic interception and manual techniques focused on validating the top ten risks.
+* **Target:** `/image/fetch` endpoint, which accepts a user-supplied URL parameter for remote resource fetching.
+* **Testing Focus:** Bypassing URL parsers and connecting to reserved internal IPs (e.g., `169.254.169.254`). **Burp Suite Professional** and its integrated **Collaborator** tool were essential for out-of-band confirmation.
 
 ---
 
 ### 🔍 Key Findings Summary
 
-| ID | Finding Title | Severity | Location | OWASP Category |
+| ID | Finding Title | Severity | Location | CWE |
 | :--- | :--- | :--- | :--- | :--- |
-| **JS-01** | **Unauthenticated SQL Injection (Login Bypass)** | **Critical** | Login Form `email` parameter | A03: Injection |
-| **JS-02** | Stored Cross-Site Scripting (XSS) | High | Customer Feedback Form | A07: Identification and Auth Failures |
-| **JS-03** | Broken Function Level Authorization (BFLA) | Medium | `/api/users/{id}` endpoint | A01: Broken Access Control |
-| **JS-04** | Insecure Direct Object Reference (IDOR) | Medium | Order History Page | A01: Broken Access Control |
+| **SSRF-01** | **Exploitation of EC2 Metadata Service (Credential Theft)** | **Critical** | `/image/fetch?url=` parameter | CWE-918 |
+| **SSRF-02** | Unrestricted Protocol Handling (`file://` allowed) | High | `/image/fetch?url=` parameter | CWE-74 |
 
 ---
 
-### 🛠️ Finding Detail: Unauthenticated SQL Injection (JS-01)
+### 🛠️ Finding Detail: Exploitation of EC2 Metadata Service (SSRF-01)
 
 | Detail | |
 | :--- | :--- |
 | **Risk** | **Critical** |
-| **CVE/CWE** | CWE-89 (Improper Neutralization of Special Elements used in an SQL Command) |
-| **Impact** | Allows an **unauthenticated attacker** to bypass the login mechanism and gain full administrative access, leading to database exfiltration. |
+| **CVE/CWE** | CWE-918 (Server-Side Request Forgery) |
+| **Impact** | Theft of sensitive, temporary AWS IAM credentials, allowing an attacker to act as the application server and interact with other AWS services (S3, DynamoDB, etc.) with the application's full permissions. |
 
-#### Proof of Concept (PoC)
-1.  Navigate to the `/login` page.
-2.  In the **Email** field, enter the payload: `' OR 1=1 --`
-3.  In the **Password** field, enter any value (e.g., `password123`).
-4.  Submitting the form results in a successful login as the **first user** in the database (typically the administrator).
+#### Proof of Concept (PoC) - The Attack Chain
+1.  The attacker uses the URL parameter to instruct the server to fetch a resource from the specific link for the EC2 metadata service, which is reserved and only accessible from the machine itself.
+2.  **Malicious Payload:** `http://169.254.169.254/latest/meta-data/iam/security-credentials/app-role`
+3.  The vulnerable server-side code executes the request and returns the resulting content, which contains the temporary **AccessKeyId**, **SecretAccessKey**, and **Token**.
 
-#### Request/Response Snippet
-> **Malicious Request:**
+#### Malicious Request
+> **Request that successfully retrieves Credentials:**
